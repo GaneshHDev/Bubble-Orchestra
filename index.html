@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="An underwater toy: blow bubbles that play notes when they pop, while fish bump them around.">
+<meta name="theme-color" content="#061722">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='none' stroke='%237fd1b9' stroke-width='8'/><ellipse cx='36' cy='34' rx='9' ry='5' fill='%23ffffff' transform='rotate(-35 36 34)'/></svg>">
+<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,sans-serif}[hidden]{display:none!important}</style>
+<title>Bubble Orchestra</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=DM+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one full-screen tank; a floating title plate top-left, controls top-right, melody strip along the floor. Single deliberate deep-water look. */
+:root {
+  color-scheme: dark;
+  --sea-top: #0e3a4f;
+  --sea-deep: #061722;
+  --foam: #e8f7f5;
+  --kelp: #7fd1b9;
+  --coral: #ff8a6b;
+  --glass: rgba(232, 247, 245, 0.08);
+  --font-display: "Bagel Fat One", "Arial Rounded MT Bold", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, Menlo, monospace;
+}
+html, body { height: 100%; }
+body {
+  background: var(--sea-deep);
+  color: var(--foam);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+.hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: 0; right: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-wrap: wrap; gap: 12px;
+  justify-content: space-between; align-items: flex-start;
+  pointer-events: none;
+}
+.plate { display: grid; gap: 4px; max-width: 28rem; }
+h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+  color: var(--foam);
+  text-shadow: 0 3px 0 rgba(0,0,0,0.25);
+  text-wrap: balance;
+}
+h1 span { color: var(--coral); }
+.hint { margin: 0; font-size: 0.78rem; line-height: 1.5; color: var(--kelp); opacity: 0.9; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
+button {
+  font: 500 0.75rem/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--foam);
+  background: var(--glass);
+  border: 1px solid rgba(232, 247, 245, 0.22);
+  border-radius: 999px;
+  padding: 10px 14px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background .15s, transform .1s;
+}
+button:hover { background: rgba(232, 247, 245, 0.16); }
+button:active { transform: scale(0.96); }
+button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); border-color: var(--coral); }
+.floor {
+  position: fixed; left: 0; right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; align-items: center; gap: 12px;
+  pointer-events: none;
+}
+.label { font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--kelp); white-space: nowrap; }
+.melody { display: flex; gap: 5px; align-items: flex-end; height: 34px; flex: 1; min-width: 0; overflow: hidden; }
+.note { width: 9px; border-radius: 5px 5px 2px 2px; flex: none; animation: rise .35s ease-out; }
+@keyframes rise { from { transform: scaleY(0.2); transform-origin: bottom; } }
+.count { font-variant-numeric: tabular-nums; font-size: 0.8rem; white-space: nowrap; }
+.count b { font-family: var(--font-display); font-weight: 400; font-size: 1.3rem; color: var(--coral); }
+@media (prefers-reduced-motion: reduce) { .note { animation: none; } }
+</style>
+</head>
+<body>
+
+<canvas id="tank" aria-label="Bubble tank. Press and hold to blow a bubble; it plays a note when it pops."></canvas>
+
+<div class="hud">
+  <div class="plate">
+    <h1>Bubble <span>Orchestra</span></h1>
+    <p class="hint">Hold to blow a bubble. Bigger bubbles sing lower.<br>They pop at the surface, or tap one to pop it early.</p>
+  </div>
+  <div class="controls">
+    <button id="sound" type="button" aria-pressed="false">Sound off</button>
+    <button id="fizz" type="button">Fizz <span aria-hidden="true">(space)</span></button>
+    <button id="calm" type="button" aria-pressed="false">Calm tide</button>
+  </div>
+</div>
+
+<div class="floor">
+  <span class="label">Your tune</span>
+  <div class="melody" id="melody"></div>
+  <span class="count"><b id="pops">0</b> pops</span>
+</div>
+
+<script>
+(() => {
+  const cvs = document.getElementById('tank');
+  const ctx = cvs.getContext('2d');
+  const melodyEl = document.getElementById('melody');
+  const popsEl = document.getElementById('pops');
+  const soundBtn = document.getElementById('sound');
+  const calmBtn = document.getElementById('calm');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cvs.width = W * DPR; cvs.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  addEventListener('resize', resize); resize();
+
+  // ---- Music: C major pentatonic over three octaves, low to high
+  const SCALE = [0, 2, 4, 7, 9];
+  const NOTES = [];
+  for (let o = 0; o < 3; o++) for (const s of SCALE) NOTES.push(130.81 * Math.pow(2, (o * 12 + s) / 12));
+  NOTES.push(130.81 * 8);
+  const MIN_R = 8, MAX_R = 64;
+  const noteFor = r => {
+    const t = 1 - (r - MIN_R) / (MAX_R - MIN_R); // small = high
+    return Math.max(0, Math.min(NOTES.length - 1, Math.round(t * (NOTES.length - 1))));
+  };
+  const hueFor = i => 190 + (i / (NOTES.length - 1)) * 170; // teal -> coral-pink
+
+  let audio = null, master = null, soundOn = false;
+  function initAudio() {
+    if (audio) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audio = new AC();
+    master = audio.createGain(); master.gain.value = 0.5;
+    const delay = audio.createDelay(); delay.delayTime.value = 0.23;
+    const fb = audio.createGain(); fb.gain.value = 0.28;
+    const wet = audio.createGain(); wet.gain.value = 0.35;
+    master.connect(audio.destination);
+    master.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(audio.destination);
+  }
+  function bloop(freq, size) {
+    if (!soundOn || !audio) return;
+    const t = audio.currentTime;
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq * 0.7, t);
+    o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
+    const vol = 0.18 + size * 0.2;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5 + size * 0.5);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 1.1);
+    // a glassy overtone
+    const o2 = audio.createOscillator(), g2 = audio.createGain();
+    o2.type = 'triangle'; o2.frequency.value = freq * 2;
+    g2.gain.setValueAtTime(vol * 0.15, t);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+    o2.connect(g2); g2.connect(master); o2.start(t); o2.stop(t + 0.3);
+  }
+  soundBtn.addEventListener('click', () => {
+    initAudio();
+    soundOn = !soundOn;
+    if (audio && audio.state === 'suspended') audio.resume();
+    soundBtn.setAttribute('aria-pressed', soundOn);
+    soundBtn.textContent = soundOn ? 'Sound on' : 'Sound off';
+  });
+
+  // ---- World
+  const bubbles = [], bits = [], rings = [], fish = [], motes = [];
+  let pops = 0, calm = false;
+  calmBtn.addEventListener('click', () => {
+    calm = !calm; calmBtn.setAttribute('aria-pressed', calm);
+  });
+
+  function addBubble(x, y, r) {
+    const b = { x, y, r, vx: (Math.random() - 0.5) * 0.4, vy: 0, phase: Math.random() * 6.28, note: noteFor(r), born: performance.now() };
+    bubbles.push(b); return b;
+  }
+  function pop(b, early) {
+    const i = bubbles.indexOf(b); if (i < 0) return;
+    bubbles.splice(i, 1);
+    const hue = hueFor(b.note);
+    const n = reduced ? 5 : 10 + Math.floor(b.r / 4);
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3;
+      bits.push({ x: b.x + Math.cos(a) * b.r, y: b.y + Math.sin(a) * b.r, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1, life: 1, hue });
+    }
+    rings.push({ x: b.x, y: b.y, r: b.r, life: 1, hue });
+    bloop(NOTES[b.note], (b.r - MIN_R) / (MAX_R - MIN_R));
+    pops++; popsEl.textContent = pops;
+    const d = document.createElement('div');
+    d.className = 'note';
+    d.style.height = (8 + (b.note / (NOTES.length - 1)) * 26) + 'px';
+    d.style.background = `hsl(${hue} 80% 68%)`;
+    melodyEl.appendChild(d);
+    while (melodyEl.children.length > 60) melodyEl.firstChild.remove();
+    // too many to fit? trim from the left
+    while (melodyEl.scrollWidth > melodyEl.clientWidth && melodyEl.children.length > 1) melodyEl.firstChild.remove();
+  }
+
+  const FISH_COLORS = ['#ff8a6b', '#ffd166', '#7fd1b9', '#c3a6ff'];
+  function spawnFish(i) {
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    return { x: dir > 0 ? -60 : W + 60, y: H * (0.3 + Math.random() * 0.55), dir, speed: 0.6 + Math.random() * 0.9, size: 14 + Math.random() * 14, color: FISH_COLORS[i % FISH_COLORS.length], wig: Math.random() * 6 };
+  }
+  for (let i = 0; i < 4; i++) { const f = spawnFish(i); f.x = Math.random() * W; fish.push(f); }
+  for (let i = 0; i < 70; i++) motes.push({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.3, v: Math.random() * 0.15 + 0.03 });
+
+  // seed some bubbles so the tank is alive at rest
+  for (let i = 0; i < 9; i++) addBubble(W * (0.15 + Math.random() * 0.7), H * (0.35 + Math.random() * 0.55), MIN_R + Math.random() * 40);
+
+  // ---- Input: hold to grow
+  let blowing = null;
+  function hit(x, y) {
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i]; if (b === blowing) continue;
+      if ((b.x - x) ** 2 + (b.y - y) ** 2 < (b.r + 6) ** 2) return b;
+    }
+    return null;
+  }
+  cvs.addEventListener('pointerdown', e => {
+    if (soundOn && audio && audio.state === 'suspended') audio.resume();
+    const b = hit(e.clientX, e.clientY);
+    if (b) { pop(b, true); return; }
+    blowing = addBubble(e.clientX, e.clientY, MIN_R);
+    blowing.held = true;
+    cvs.setPointerCapture(e.pointerId);
+  });
+  cvs.addEventListener('pointermove', e => { if (blowing) { blowing.x = e.clientX; blowing.y = e.clientY; } });
+  const release = () => { if (blowing) { blowing.held = false; blowing.note = noteFor(blowing.r); blowing.vy = -0.3; blowing = null; } };
+  cvs.addEventListener('pointerup', release);
+  cvs.addEventListener('pointercancel', release);
+
+  function fizz() {
+    for (let i = 0; i < 14; i++) {
+      setTimeout(() => addBubble(W * (0.1 + Math.random() * 0.8), H + 20 + Math.random() * 40, MIN_R + Math.random() * 30), i * 70);
+    }
+  }
+  document.getElementById('fizz').addEventListener('click', fizz);
+  addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); fizz(); } });
+
+  // ---- Drawing helpers
+  function drawBubble(b, t) {
+    const hue = hueFor(b.held ? noteFor(b.r) : b.note);
+    const wob = Math.sin(t * 0.004 + b.phase) * 0.05;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.scale(1 + wob, 1 - wob);
+    const g = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.35, b.r * 0.1, 0, 0, b.r);
+    g.addColorStop(0, `hsla(${hue}, 90%, 92%, 0.10)`);
+    g.addColorStop(0.75, `hsla(${hue + 30}, 85%, 70%, 0.12)`);
+    g.addColorStop(1, `hsla(${hue + 60}, 90%, 75%, 0.55)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, b.r, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `hsla(${hue}, 90%, 85%, 0.7)`;
+    ctx.stroke();
+    // shine
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.ellipse(-b.r * 0.38, -b.r * 0.42, b.r * 0.18, b.r * 0.09, -0.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.beginPath(); ctx.arc(b.r * 0.35, b.r * 0.4, b.r * 0.06, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  function drawFish(f, t) {
+    const s = f.size, wig = Math.sin(t * 0.008 + f.wig) * 0.35;
+    ctx.save();
+    ctx.translate(f.x, f.y + Math.sin(t * 0.002 + f.wig) * 6);
+    ctx.scale(f.dir, 1);
+    ctx.fillStyle = f.color;
+    // tail
+    ctx.save(); ctx.translate(-s * 0.9, 0); ctx.rotate(wig);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-s * 0.7, -s * 0.55); ctx.lineTo(-s * 0.55, 0); ctx.lineTo(-s * 0.7, s * 0.55); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    // body
+    ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+    // fin
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath(); ctx.moveTo(-s * 0.2, -s * 0.5); ctx.quadraticCurveTo(s * 0.1, -s * 1.05, s * 0.35, -s * 0.5); ctx.fill();
+    ctx.globalAlpha = 1;
+    // eye
+    ctx.fillStyle = '#061722';
+    ctx.beginPath(); ctx.arc(s * 0.5, -s * 0.12, s * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s * 0.54, -s * 0.16, s * 0.04, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- Loop
+  let last = performance.now(), autoTimer = 0;
+  function frame(now) {
+    const dt = Math.min(2.5, (now - last) / 16.67); last = now;
+    const speed = (calm ? 0.45 : 1) * (reduced ? 0.6 : 1);
+
+    // water
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0e3a4f'); bg.addColorStop(1, '#061722');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // light shafts
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 4; i++) {
+      const x = W * (0.15 + i * 0.25) + Math.sin(now * 0.0003 + i * 2) * 40;
+      const lg = ctx.createLinearGradient(0, 0, 0, H * 0.8);
+      lg.addColorStop(0, 'rgba(127,209,185,0.07)'); lg.addColorStop(1, 'rgba(127,209,185,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.moveTo(x - 30, 0); ctx.lineTo(x + 30, 0); ctx.lineTo(x + 120, H * 0.8); ctx.lineTo(x - 20, H * 0.8); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    // drifting motes
+    ctx.fillStyle = 'rgba(232,247,245,0.25)';
+    for (const m of motes) {
+      m.y -= m.v * 0.001 * dt * speed * 3; if (m.y < 0) m.y = 1;
+      ctx.beginPath(); ctx.arc(m.x * W + Math.sin(now * 0.0005 + m.y * 10) * 8, m.y * H, m.s, 0, Math.PI * 2); ctx.fill();
+    }
+    // surface line
+    const surf = 6;
+    ctx.strokeStyle = 'rgba(232,247,245,0.35)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 12) { const y = surf + Math.sin(x * 0.02 + now * 0.002) * 3; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+    // sand floor
+    ctx.fillStyle = 'rgba(127,209,185,0.08)';
+    ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 20) ctx.lineTo(x, H - 26 - Math.sin(x * 0.012) * 10);
+    ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+
+    // fish
+    for (let i = 0; i < fish.length; i++) {
+      const f = fish[i];
+      f.x += f.dir * f.speed * dt * speed;
+      if ((f.dir > 0 && f.x > W + 80) || (f.dir < 0 && f.x < -80)) fish[i] = spawnFish(i);
+      drawFish(f, now);
+    }
+
+    // bubbles
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i];
+      if (b.held) { b.r = Math.min(MAX_R, b.r + 0.7 * dt); drawBubble(b, now); continue; }
+      const lift = 0.025 + (MAX_R - b.r) / MAX_R * 0.03; // small bubbles rise faster
+      b.vy = Math.max(-3.2, b.vy - lift * dt * speed);
+      b.vx += Math.sin(now * 0.002 + b.phase) * 0.012 * dt;
+      b.vx *= 0.985;
+      // fish nudge
+      for (const f of fish) {
+        const dx = b.x - f.x, dy = b.y - f.y, d = Math.hypot(dx, dy), min = b.r + f.size;
+        if (d < min && d > 0) { const push = (min - d) / min; b.vx += dx / d * push * 1.5; b.vy += dy / d * push * 1.5; }
+      }
+      // bubble-bubble bounce
+      for (let j = i - 1; j >= 0; j--) {
+        const o = bubbles[j]; if (o.held) continue;
+        const dx = b.x - o.x, dy = b.y - o.y, d = Math.hypot(dx, dy), min = b.r + o.r;
+        if (d < min && d > 0) { const p = (min - d) / 2, nx = dx / d, ny = dy / d; b.x += nx * p; b.y += ny * p; o.x -= nx * p; o.y -= ny * p; b.vx += nx * 0.1; o.vx -= nx * 0.1; }
+      }
+      b.x += b.vx * dt * speed; b.y += b.vy * dt * speed;
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); }
+      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
+      if (b.y - b.r < surf + 2) { pop(b, false); continue; }
+      drawBubble(b, now);
+    }
+
+    // rings & bits
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const r = rings[i]; r.life -= 0.035 * dt; r.r += 2.2 * dt;
+      if (r.life <= 0) { rings.splice(i, 1); continue; }
+      ctx.strokeStyle = `hsla(${r.hue}, 90%, 80%, ${r.life * 0.8})`; ctx.lineWidth = 2 * r.life;
+      ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2); ctx.stroke();
+    }
+    for (let i = bits.length - 1; i >= 0; i--) {
+      const p = bits[i]; p.life -= 0.03 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.08 * dt;
+      if (p.life <= 0) { bits.splice(i, 1); continue; }
+      ctx.fillStyle = `hsla(${p.hue}, 90%, 82%, ${p.life})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 2.2 * p.life + 0.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // gentle ambient bubbles from the floor so it never goes quiet
+    autoTimer += dt;
+    if (autoTimer > (calm ? 140 : 80) && bubbles.length < 8) {
+      autoTimer = 0;
+      addBubble(W * (0.1 + Math.random() * 0.8), H + 20, MIN_R + Math.random() * 20);
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
