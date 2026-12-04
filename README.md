@@ -5,7 +5,7 @@ An underwater toy that makes music. Press and hold to blow a bubble; bigger bubb
 - **Fizz** (or the spacebar) sends up a burst of bubbles.
 - **Voice** switches the sound between Bubble, Bell and Pluck.
 - **Calm tide** slows everything down.
-- **Replay** plays back the tune you just made, in the same rhythm.
+- **Replay** plays back your tune with autotune: snapped to a steady beat, with a gliding lead voice, harmony and bass.
 - Tap **Sound off** to turn sound on (browsers need a tap before playing audio).
 
 It's a single `index.html` with no build step, served with GitHub Pages.

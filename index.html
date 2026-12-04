@@ -199,9 +199,9 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
     return o;
   }
 
-  function bloop(freq, size) {
+  function bloop(freq, size, at) {
     if (!soundOn || !audio) return;
-    const t = audio.currentTime;
+    const t = at ?? audio.currentTime;
     const vol = 0.18 + size * 0.2;
     if (VOICES[voice] === 'Bell') {
       // inharmonic partials give a struck-metal shimmer
@@ -304,22 +304,65 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
   cvs.addEventListener('pointerup', release);
   cvs.addEventListener('pointercancel', release);
 
-  // ---- Replay the tune: same notes, same rhythm (gaps capped), bars light up as they play
+  // ---- Replay with autotune: rhythm snapped to a beat, a gliding lead voice,
+  //      plus quiet harmony and bass so the tune sounds produced
   async function replay() {
     if (replaying || !tune.length) return;
     initAudio();
+    if (!audio) return;
     if (!soundOn) soundBtn.click();
-    if (audio && audio.state === 'suspended') await audio.resume();
+    if (audio.state === 'suspended') await audio.resume();
     replaying = true;
     replayBtn.disabled = true; replayBtn.textContent = 'Playing…';
     const notes = tune.slice(), bars = Array.from(melodyEl.children);
-    for (let i = 0; i < notes.length; i++) {
-      if (i) await new Promise(r => setTimeout(r, notes[i].gap));
-      const n = notes[i], bar = bars[i];
-      bloop(NOTES[n.note], 1 - n.note / (NOTES.length - 1));
-      rings.push({ x: W * (0.08 + 0.84 * n.note / (NOTES.length - 1)), y: 14, r: 6, life: 1, hue: hueFor(n.note) });
-      if (bar && bar.isConnected) { bar.classList.add('lit'); setTimeout(() => bar.classList.remove('lit'), 220); }
-    }
+
+    // Pick a tempo from how fast the tune was played, then snap every gap to whole eighth notes
+    const gaps = notes.slice(1).map(n => n.gap).sort((a, b) => a - b);
+    const typical = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 250;
+    const step = Math.max(0.18, Math.min(0.32, typical / 1000)); // seconds per eighth note
+    const start = audio.currentTime + 0.12;
+    let beat = 0;
+    const times = notes.map((n, i) => {
+      if (i) beat += Math.max(1, Math.min(4, Math.round(n.gap / 1000 / step)));
+      return start + beat * step;
+    });
+    const end = times[times.length - 1] + step * 4;
+
+    // Lead voice: one continuous oscillator that snaps (with a short glide) to each note, with light vibrato
+    const lead = audio.createOscillator(), filt = audio.createBiquadFilter(), lg = audio.createGain();
+    const lfo = audio.createOscillator(), lfoAmt = audio.createGain();
+    lead.type = 'sawtooth';
+    filt.type = 'lowpass'; filt.frequency.value = 2200; filt.Q.value = 0.8;
+    lfo.frequency.value = 5.5; lfoAmt.gain.value = 9; // cents of vibrato
+    lfo.connect(lfoAmt); lfoAmt.connect(lead.detune);
+    lg.gain.setValueAtTime(0.0001, audio.currentTime);
+    lead.frequency.setValueAtTime(NOTES[notes[0].note], start);
+    lead.connect(filt); filt.connect(lg); lg.connect(master);
+    lead.start(); lfo.start();
+
+    notes.forEach((n, i) => {
+      const T = times[i], f = NOTES[n.note], size = 1 - n.note / (NOTES.length - 1);
+      lead.frequency.setTargetAtTime(f, T, 0.025);       // the autotune snap
+      lg.gain.setTargetAtTime(0.07, T, 0.01);
+      lg.gain.setTargetAtTime(0.035, T + 0.06, step * 0.6);
+      bloop(f, size * 0.6, T);                           // the bubble pop, a little quieter
+      const h = NOTES[Math.max(0, n.note - 2)];          // harmony two scale steps below
+      tone('sine', h, T, 0.05, 0.02, step * 1.5);
+      if (i === 0 || Math.floor((times[i] - start) / (step * 4)) !== Math.floor((times[i - 1] - start) / (step * 4))) {
+        tone('sine', NOTES[n.note % 5] / 2, T, 0.14, 0.03, step * 4); // bass on each new half-bar
+        tone('triangle', NOTES[n.note % 5], T, 0.03, 0.08, step * 4);
+      }
+      const delay = Math.max(0, (T - audio.currentTime) * 1000);
+      setTimeout(() => {
+        rings.push({ x: W * (0.08 + 0.84 * n.note / (NOTES.length - 1)), y: 14, r: 6, life: 1, hue: hueFor(n.note) });
+        const bar = bars[i];
+        if (bar && bar.isConnected) { bar.classList.add('lit'); setTimeout(() => bar.classList.remove('lit'), 220); }
+      }, delay);
+    });
+    lg.gain.setTargetAtTime(0.0001, end - step * 2, 0.15);
+    lead.stop(end + 0.5); lfo.stop(end + 0.5);
+
+    await new Promise(r => setTimeout(r, (end - audio.currentTime) * 1000 + 300));
     replaying = false;
     replayBtn.disabled = !tune.length; replayBtn.textContent = 'Replay';
   }
