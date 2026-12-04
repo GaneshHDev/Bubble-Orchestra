@@ -109,6 +109,7 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
   <div class="controls">
     <button id="sound" type="button" aria-pressed="false">Sound off</button>
     <button id="fizz" type="button">Fizz <span aria-hidden="true">(space)</span></button>
+    <button id="voice" type="button" aria-label="Change instrument">Voice: Bubble</button>
     <button id="calm" type="button" aria-pressed="false">Calm tide</button>
   </div>
 </div>
@@ -167,25 +168,62 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
     master.connect(audio.destination);
     master.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(audio.destination);
   }
+  // ---- Voices: each pop can sound like a bubble, a bell or a plucked string
+  const VOICES = ['Bubble', 'Bell', 'Pluck'];
+  let voice = 0;
+  try { const v = VOICES.indexOf(localStorage.getItem('bo-voice')); if (v >= 0) voice = v; } catch (e) {}
+  const voiceBtn = document.getElementById('voice');
+  const showVoice = () => { voiceBtn.textContent = 'Voice: ' + VOICES[voice]; };
+  showVoice();
+  voiceBtn.addEventListener('click', () => {
+    voice = (voice + 1) % VOICES.length;
+    showVoice();
+    try { localStorage.setItem('bo-voice', VOICES[voice]); } catch (e) {}
+    initAudio();
+    if (!soundOn) soundBtn.click();
+    else bloop(NOTES[7], 0.5); // preview the new voice
+  });
+
+  function tone(type, freq, t, vol, attack, decay, glideFrom) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type;
+    if (glideFrom) {
+      o.frequency.setValueAtTime(freq * glideFrom, t);
+      o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
+    } else o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + attack + decay + 0.05);
+    return o;
+  }
+
   function bloop(freq, size) {
     if (!soundOn || !audio) return;
     const t = audio.currentTime;
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(freq * 0.7, t);
-    o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
     const vol = 0.18 + size * 0.2;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5 + size * 0.5);
-    o.connect(g); g.connect(master);
-    o.start(t); o.stop(t + 1.1);
-    // a glassy overtone
-    const o2 = audio.createOscillator(), g2 = audio.createGain();
-    o2.type = 'triangle'; o2.frequency.value = freq * 2;
-    g2.gain.setValueAtTime(vol * 0.15, t);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-    o2.connect(g2); g2.connect(master); o2.start(t); o2.stop(t + 0.3);
+    if (VOICES[voice] === 'Bell') {
+      // inharmonic partials give a struck-metal shimmer
+      tone('sine', freq * 2, t, vol * 0.8, 0.004, 1.6 + size);
+      tone('sine', freq * 5.4, t, vol * 0.25, 0.002, 0.6);
+      tone('sine', freq * 8.9, t, vol * 0.1, 0.002, 0.3);
+    } else if (VOICES[voice] === 'Pluck') {
+      // a bright saw through a closing filter, like a plucked string
+      const o = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain();
+      o.type = 'sawtooth'; o.frequency.value = freq;
+      f.type = 'lowpass'; f.Q.value = 4;
+      f.frequency.setValueAtTime(freq * 8, t);
+      f.frequency.exponentialRampToValueAtTime(freq * 1.2, t + 0.3);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol * 0.7, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45 + size * 0.4);
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 1);
+    } else {
+      tone('sine', freq, t, vol, 0.012, 0.5 + size * 0.5, 0.7);
+      tone('triangle', freq * 2, t, vol * 0.15, 0.003, 0.25); // a glassy overtone
+    }
   }
   soundBtn.addEventListener('click', () => {
     initAudio();

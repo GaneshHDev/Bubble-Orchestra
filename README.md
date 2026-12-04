@@ -3,6 +3,7 @@
 An underwater toy that makes music. Press and hold to blow a bubble; bigger bubbles sing lower. Bubbles play their note when they pop at the surface, or tap one to pop it early. Fish swim by and push bubbles around.
 
 - **Fizz** (or the spacebar) sends up a burst of bubbles.
+- **Voice** switches the sound between Bubble, Bell and Pluck.
 - **Calm tide** slows everything down.
 - **Replay** plays back the tune you just made, in the same rhythm.
 - Tap **Sound off** to turn sound on (browsers need a tap before playing audio).
