@@ -90,7 +90,11 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
 @keyframes rise { from { transform: scaleY(0.2); transform-origin: bottom; } }
 .count { font-variant-numeric: tabular-nums; font-size: 0.8rem; white-space: nowrap; }
 .count b { font-family: var(--font-display); font-weight: 400; font-size: 1.3rem; color: var(--coral); }
-@media (prefers-reduced-motion: reduce) { .note { animation: none; } }
+.note { transition: transform .12s ease-out, filter .12s ease-out; transform-origin: bottom; }
+.note.lit { transform: scaleY(1.35); filter: brightness(1.5) drop-shadow(0 0 6px currentColor); }
+.floor button { pointer-events: auto; flex: none; }
+.floor button:disabled { opacity: 0.4; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .note { animation: none; transition: none; } }
 </style>
 </head>
 <body>
@@ -113,6 +117,7 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
   <span class="label">Your tune</span>
   <div class="melody" id="melody"></div>
   <span class="count"><b id="pops">0</b> pops</span>
+  <button id="replay" type="button" disabled>Replay</button>
 </div>
 
 <script>
@@ -121,6 +126,9 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
   const ctx = cvs.getContext('2d');
   const melodyEl = document.getElementById('melody');
   const popsEl = document.getElementById('pops');
+  const replayBtn = document.getElementById('replay');
+  const tune = []; // { note, gap } kept in step with the bars in #melody
+  let lastPopAt = 0, replaying = false;
   const soundBtn = document.getElementById('sound');
   const calmBtn = document.getElementById('calm');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -214,10 +222,15 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
     d.className = 'note';
     d.style.height = (8 + (b.note / (NOTES.length - 1)) * 26) + 'px';
     d.style.background = `hsl(${hue} 80% 68%)`;
+    d.style.color = `hsl(${hue} 80% 68%)`;
     melodyEl.appendChild(d);
-    while (melodyEl.children.length > 60) melodyEl.firstChild.remove();
+    const nowMs = performance.now();
+    tune.push({ note: b.note, gap: lastPopAt ? Math.min(700, Math.max(90, nowMs - lastPopAt)) : 0 });
+    lastPopAt = nowMs;
+    replayBtn.disabled = replaying;
+    while (melodyEl.children.length > 60) { melodyEl.firstChild.remove(); tune.shift(); }
     // too many to fit? trim from the left
-    while (melodyEl.scrollWidth > melodyEl.clientWidth && melodyEl.children.length > 1) melodyEl.firstChild.remove();
+    while (melodyEl.scrollWidth > melodyEl.clientWidth && melodyEl.children.length > 1) { melodyEl.firstChild.remove(); tune.shift(); }
   }
 
   const FISH_COLORS = ['#ff8a6b', '#ffd166', '#7fd1b9', '#c3a6ff'];
@@ -252,6 +265,27 @@ button[aria-pressed="true"] { background: var(--coral); color: var(--sea-deep); 
   const release = () => { if (blowing) { blowing.held = false; blowing.note = noteFor(blowing.r); blowing.vy = -0.3; blowing = null; } };
   cvs.addEventListener('pointerup', release);
   cvs.addEventListener('pointercancel', release);
+
+  // ---- Replay the tune: same notes, same rhythm (gaps capped), bars light up as they play
+  async function replay() {
+    if (replaying || !tune.length) return;
+    initAudio();
+    if (!soundOn) soundBtn.click();
+    if (audio && audio.state === 'suspended') await audio.resume();
+    replaying = true;
+    replayBtn.disabled = true; replayBtn.textContent = 'Playing…';
+    const notes = tune.slice(), bars = Array.from(melodyEl.children);
+    for (let i = 0; i < notes.length; i++) {
+      if (i) await new Promise(r => setTimeout(r, notes[i].gap));
+      const n = notes[i], bar = bars[i];
+      bloop(NOTES[n.note], 1 - n.note / (NOTES.length - 1));
+      rings.push({ x: W * (0.08 + 0.84 * n.note / (NOTES.length - 1)), y: 14, r: 6, life: 1, hue: hueFor(n.note) });
+      if (bar && bar.isConnected) { bar.classList.add('lit'); setTimeout(() => bar.classList.remove('lit'), 220); }
+    }
+    replaying = false;
+    replayBtn.disabled = !tune.length; replayBtn.textContent = 'Replay';
+  }
+  replayBtn.addEventListener('click', replay);
 
   function fizz() {
     for (let i = 0; i < 14; i++) {
